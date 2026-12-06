@@ -1,5 +1,13 @@
 # Changelog
 
+
+## 1.0.0（审核修订）
+
+- 日志统一改用 `from astrbot.api import logger`（不再自建 `logging.getLogger`）
+- `tweet_staff` 里的同步推文抓取改走 `asyncio.to_thread`，不再阻塞事件循环
+- 运行状态 `state.json` 改存 `data/plugin_data/astrbot_plugin_sakuga/`（`StarTools.get_data_dir`）
+
+
 ## 1.0.0 — 2026-12-06
 
 首个公开版本：把自制搬运机器人（nano / sakuga official）的核心能力移植到 AstrBot。

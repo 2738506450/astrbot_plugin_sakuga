@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 import shutil
@@ -17,6 +16,19 @@ import subprocess
 import time
 from pathlib import Path
 from urllib.parse import quote
+
+try:  # AstrBot 运行时统一使用框架 logger
+    from astrbot.api import logger
+except ImportError:  # pragma: no cover - 离线单测 / 命令行预览时没有 AstrBot
+    class _OfflineLogger:
+        """离线环境用的空 logger（不引入 logging 模块）。"""
+
+        def debug(self, *args, **kwargs):
+            return None
+
+        info = warning = warn = error = exception = debug
+
+    logger = _OfflineLogger()
 
 import aiohttp
 import httpx
@@ -47,8 +59,6 @@ CHROME_NAMES = (
     "chrome", "chrome.exe", "google-chrome", "google-chrome-stable",
     "chromium", "chromium-browser", "msedge", "msedge.exe", "microsoft-edge",
 )
-
-_LOG = logging.getLogger("astrbot_plugin_sakuga.credits")
 
 ROLE_ZH = {
     "監督": "监督", "総監督": "总监督", "副監督": "副监督",
@@ -415,7 +425,7 @@ async def _keyframe(query: str, episode: str, profile: str, chrome: str | None,
     if not exe:
         return None
     for attempt in range(2):
-        _LOG.info("[credits] keyframe attempt %d", attempt)
+        logger.info("[credits] keyframe attempt %d", attempt)
         if attempt:
             shutil.rmtree(profile, ignore_errors=True)
         try:
@@ -447,10 +457,10 @@ async def _keyframe(query: str, episode: str, profile: str, chrome: str | None,
                     return render_episode(data, menu)
                 return render_overview(data)
         except _Challenge as exc:
-            _LOG.warning("[credits] keyframe 挑战失败: %s", exc)
+            logger.warning("[credits] keyframe 挑战失败: %s", exc)
             continue
         except Exception as exc:  # noqa: BLE001
-            _LOG.warning("[credits] keyframe 异常: %r", exc)
+            logger.warning("[credits] keyframe 异常: %r", exc)
             if attempt:
                 return None
     return None
@@ -699,14 +709,14 @@ def _fetch_tweet(url: str) -> dict | None:
         except Exception as exc:  # noqa: BLE001
             last = str(exc)
         time.sleep(0.8 * (attempt + 1))
-    _LOG.warning("[credits] fxtwitter 取推文失败: %s", last)
+    logger.warning("[credits] fxtwitter 取推文失败: %s", last)
     return None
 
 
 async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | None = None,
                       port: int = 9225) -> list[str] | None:
     """X 推文里贴的英文表记 -> 逐行对应成日文/汉字人名。"""
-    tw = _fetch_tweet(url)
+    tw = await asyncio.to_thread(_fetch_tweet, url)
     if not tw:
         return None
     text = tw.get("text") or ""
@@ -753,7 +763,7 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
             except _Challenge:
                 continue
             except Exception as exc:  # noqa: BLE001
-                _LOG.warning("[credits] 推文表记取 KeyFrame 失败: %r", exc)
+                logger.warning("[credits] 推文表记取 KeyFrame 失败: %r", exc)
                 break
     display = re.sub(r"\((?:via|from)\s*@[\w]+[^)]*\)", "", title or work, flags=re.I).strip(" :：")
     extra: list[str] = []

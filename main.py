@@ -842,7 +842,11 @@ class SakugaPlugin(Star):
     # ---------------- 状态 / 译名 / 自动搬运 ----------------
 
     def _state_path(self) -> Path:
-        base = Path(__file__).resolve().parent / "data"
+        """状态文件放在 AstrBot 的 data/plugin_data/<plugin_name>/ 下。"""
+        try:
+            base = Path(StarTools.get_data_dir("astrbot_plugin_sakuga"))
+        except Exception:  # noqa: BLE001
+            base = Path(__file__).resolve().parent / "data"
         base.mkdir(parents=True, exist_ok=True)
         return base / "state.json"
 
