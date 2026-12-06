@@ -295,7 +295,7 @@ def _caption(post: dict, note: str = "") -> str:
     return "\n".join(x for x in (head, shown + (" …" if len(tags) > 8 else ""), note, tail) if x)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.0",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.1",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
