@@ -1,0 +1,26 @@
+# 本地生成 / 运行产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 数据与调试产物
+data/
+*.sqlite3
+*.log
+*.bak
+*.bak2
+*.bak3
+_kf/
+_twitter_backup/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Cloudflare 通过的浏览器 profile（含 cookie，切勿提交）
+kf-chrome/
+.chrome-profile/

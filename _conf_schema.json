@@ -1,0 +1,104 @@
+{
+  "proxy": {
+    "description": "访问 Sakugabooru 与下载媒体使用的代理",
+    "type": "string",
+    "default": "http://127.0.0.1:7897"
+  },
+  "groups": {
+    "description": "允许使用的群白名单（群号或官方机器人 group_openid，可多个）；留空=所有群都响应",
+    "type": "list",
+    "default": []
+  },
+  "max_mb": {
+    "description": "单个媒体大小上限（MB）",
+    "type": "int",
+    "default": 25
+  },
+  "result_limit": {
+    "description": "搜索默认返回条数",
+    "type": "int",
+    "default": 5
+  },
+  "daily_push_media": {
+    "description": "每日推送是否带媒体（false=只发文字+链接；官方机器人群主动消息带媒体会被拒）",
+    "type": "bool",
+    "default": true
+  },
+  "ffmpeg": {
+    "description": "ffmpeg 可执行文件路径（GIF/webm 转 mp4 用）",
+    "type": "string",
+    "default": "ffmpeg"
+  },
+  "daily_push_time": {
+    "description": "每日推送时间 HH:MM；留空=关闭（官方机器人群主动推送只在群刚活跃时能发出，故默认关闭）",
+    "type": "string",
+    "default": ""
+  },
+  "daily_push_groups": {
+    "description": "每日推送目标群（qq_official 填群 openid），留空则用上面的 groups",
+    "type": "list",
+    "default": []
+  },
+  "daily_push_platform": {
+    "description": "每日推送使用的平台 ID",
+    "type": "string",
+    "default": "official_1905991828"
+  },
+  "daily_push_tags": {
+    "description": "每日推送的随机标签过滤（留空=全站随机）",
+    "type": "string",
+    "default": ""
+  },
+  "auto_tags": {
+    "description": "自动搬运的标签（逗号分隔或列表，留空关闭自动搬运）",
+    "type": "list",
+    "default": []
+  },
+  "auto_interval": {
+    "description": "自动搬运检查间隔（分钟）",
+    "type": "int",
+    "default": 30
+  },
+  "auto_groups": {
+    "description": "自动搬运目标群（qq_official 填群 openid），留空用 groups",
+    "type": "list",
+    "default": []
+  },
+  "auto_per_run": {
+    "description": "每次最多搬几条",
+    "type": "int",
+    "default": 2
+  },
+  "names_db": {
+    "description": "译名库路径（留空用默认共享库）",
+    "type": "string",
+    "default": ""
+  },
+  "daily_push_retries": {
+    "description": "每日推送失败后的重试次数（等群里有人说话）",
+    "type": "int",
+    "default": 6
+  },
+  "daily_push_retry_seconds": {
+    "description": "每日推送重试间隔（秒）",
+    "type": "int",
+    "default": 300
+  },
+  "admin_users": {
+    "description": "有权停发/恢复的用户 ID（官方机器人填 member_openid）",
+    "type": "list",
+    "default": [
+      "31B0FCC09822F5E22A1152EA9A2D8AA0"
+    ]
+  },
+  "gif_enabled": {
+    "description": "优先发这条稿子在微博上已发布的 GIF；拿不到才发 sakugabooru 原片",
+    "type": "bool",
+    "default": true
+  },
+  "gif_max_mb": {
+    "description": "微博 GIF 体积上限（MB），超过就改发原片",
+    "type": "int",
+    "default": 10
+  }
+}

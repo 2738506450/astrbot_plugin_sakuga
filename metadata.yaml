@@ -1,0 +1,28 @@
+name: astrbot_plugin_sakuga
+display_name: 作画搬运 · Sakugabooru
+short_desc: 群里丢链接就搬作画：微博 GIF 优先、标签搜索、热榜、表记中文对照翻译
+desc: >-
+  在群里丢一个 Sakugabooru 链接，机器人直接搬来那段作画（优先发微博已发布的 GIF，拿不到再发原片），
+  附中文说明（作品 / 集数 / 原画 / 标签 / 链接）。
+
+  支持：按标签搜索、随机抽卡、日榜/周榜、帖子详情、本地译名库反查、群白名单与群管停发；
+  还能查 KeyFrame 逐集表记，并把一张英文「制作人员表记」推文逐条对照 KeyFrame 翻成汉字人名；
+  可选每日定时推送与标签自动搬运。
+
+  已适配 QQ 官方机器人（qq_official）与 OneBot（aiocqhttp）：官方通道会自动上传媒体并以 msg_type=7 发送。
+version: 1.0.0
+author: 辽阔
+repo: https://github.com/tuger27/astrbot_plugin_sakuga
+category: media
+astrbot_version: ">=4.10.0"
+support_platforms:
+  - qq_official
+  - aiocqhttp
+tags:
+  - 作画
+  - Sakugabooru
+  - 作画MAD
+  - 表记
+  - 动画
+  - 搬运
+  - 原画
