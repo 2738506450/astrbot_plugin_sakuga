@@ -296,7 +296,7 @@ def _caption(post: dict, note: str = "") -> str:
 
 
 @register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.0",
-          "https://github.com/tuger27/astrbot_plugin_sakuga")
+          "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)

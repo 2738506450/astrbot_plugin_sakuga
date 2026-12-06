@@ -60,7 +60,7 @@ AstrBot WebUI → 插件 → 插件市场，搜索「作画」或「Sakugabooru�
 
 ```bash
 cd <AstrBot>/data/plugins
-git clone https://github.com/tuger27/astrbot_plugin_sakuga.git
+git clone https://github.com/2738506450/astrbot_plugin_sakuga.git
 ```
 
 装完在 WebUI 里重载插件（或重启 AstrBot）。
