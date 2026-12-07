@@ -45,3 +45,20 @@ def test_parse_credit_lines_handles_colon_and_space_labels():
 def test_looks_like_staff_requires_enough_roles():
     assert credits._looks_like_staff("CAD Robert Satou\nAD Seiichi Akitake") is True
     assert credits._looks_like_staff("今天天气不错\n去吃饭") is False
+
+
+if __name__ == "__main__":  # 没装 pytest 也能直接跑：python tests/test_credits_parse.py
+    import traceback
+
+    passed = 0
+    for _name, _fn in sorted(globals().items()):
+        if _name.startswith("test_") and callable(_fn):
+            try:
+                _fn()
+            except Exception:  # noqa: BLE001
+                print("FAIL", _name)
+                traceback.print_exc()
+            else:
+                passed += 1
+                print("PASS", _name)
+    print(f"{passed} passed")
