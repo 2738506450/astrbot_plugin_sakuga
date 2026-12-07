@@ -1041,6 +1041,15 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
         else:
             kana.append(low)
 
+    orig: list[str] = []
+    for label, names in pairs:
+        orig.append(f"{label}: {', '.join(names)}")
+    for label, names in extra_pairs:
+        studio = label[len("原画（"):].rstrip("）") if label.startswith("原画（") else label
+        orig.append(f"{studio}: {', '.join(names)}")
+    if extra and pairs:
+        orig.append(f"{pairs[-1][0]}: {', '.join(extra)}")
+
     lines = [f"📋 表记 · {display or work}"]
     if matched_work:
         lines.append(f"（人名对照 KeyFrame：{matched_work}，收录 {len(mp)} 人）")
@@ -1056,14 +1065,21 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
             shown.append(f"{ja}（{raw}）" if ja and ja != raw else raw)
         return f"{prefix}{_zh_role(label)}：{'、'.join(shown)}"
 
+    zh: list[str] = []
     for label, names in pairs:
-        lines.append(_render(label, names))
+        zh.append(_render(label, names))
     for label, names in extra_pairs:
-        lines.append(_render(label, names))
+        zh.append(_render(label, names))
     if extra and pairs:
-        lines.append(_render(pairs[-1][0], extra, prefix="（续）"))
+        zh.append(_render(pairs[-1][0], extra, prefix="（续）"))
+
+    lines.append("")
+    lines.append("【原文】")
+    lines.extend(orig)
     if kana:
-        lines.append("")
-        lines.append("原推备注：" + " ".join(kana)[:280])
+        lines.extend(kana)
+    lines.append("")
+    lines.append("【中文】")
+    lines.extend(zh)
     lines.append(f"原推：https://x.com/i/status/{str(tw.get('id') or '')}")
-    return chunk(lines)
+    return chunk(lines, limit=1500)
