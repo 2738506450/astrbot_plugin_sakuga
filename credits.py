@@ -35,6 +35,9 @@ import httpx
 
 KF_BASE = "https://keyframe-staff-list.com"
 KF_SEARCH = KF_BASE + "/api/stafflists/all.v2.php?q={q}&page=1&includeFilters=1"
+# 站内「查人名」专用接口（前端 SearchComponent / 人员页用的就是这两个）
+KF_SEARCH_STAFF = KF_BASE + "/api/search/?q={q}&type=staff"
+KF_PERSON = KF_BASE + "/api/person/show.php?id={id}&type=person"
 ANILIST = "https://graphql.anilist.co"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36")
@@ -85,7 +88,25 @@ ROLE_ZH = {
     "背景スキャン": "背景扫描", "撮影監督補佐": "摄影监督补佐",
 }
 ROLE_ZH_EN = {
-    "animation director": "作监", "key animation": "原画", "2nd key animation": "二原",
+    "animation director": "作监",
+    "opening animation director": "OP 作监",
+    "ending animation director": "ED 作监",
+    "episode director": "演出",
+    "unit director": "演出",
+    "2nd key animation": "二原",
+    "second key animation": "二原",
+    "in-between animation": "动画",
+    "inbetween animation": "动画",
+    "color design": "色彩设计",
+    "character design": "角色设计",
+    "mechanical design": "机械设计",
+    "prop design": "道具设计",
+    "background art": "美术背景",
+    "art director": "美术监督",
+    "photography director": "摄影监督",
+    "sound director": "音响监督",
+    "script": "脚本",
+    "screenplay": "脚本", "key animation": "原画", "2nd key animation": "二原",
     "in-between animation": "动画", "in-between check": "动画检查",
     "storyboard": "分镜", "episode director": "演出", "unit director": "演出",
     "script": "脚本", "series composition": "系列构成",
@@ -225,6 +246,54 @@ class _Browser:
         if not isinstance(raw, str) or not raw.lstrip().startswith("{"):
             raise _Challenge("搜索接口被拦")
         return (json.loads(raw).get("data") or [])
+
+    async def _json(self, url: str):
+        js = ("(async()=>{const r=await fetch(%s,{credentials:'include'});"
+              "if(!r.ok)return {__status:r.status};return await r.text();})()") % json.dumps(url)
+        raw = await self.page.js(js, timeout=45)
+        if isinstance(raw, str) and raw.lstrip().startswith(("{", "[")):
+            return json.loads(raw)
+        if isinstance(raw, dict) and "__status" in raw:
+            return raw
+        raise _Challenge("接口被拦")
+
+    async def person(self, ident: str | int) -> dict | None:
+        """查 KeyFrame 人员页。
+
+        ident：数字 anilist_id 最稳（搜索接口的 anilist_id 直接传）；"ja:/en:<名字>" 也可以，
+        站点会返回 {"redirect": "/person/<id>"}，这里自动跟到数字 id。
+        返回 staff 对象，并补上 jobs / studios。
+        """
+        ident = str(ident or "").strip()
+        if not ident:
+            return None
+        if not ident.isdigit():
+            if not ident.startswith(("ja:", "en:")):
+                return None
+            lang, _, name = ident.partition(":")
+            ident = f"{lang}:{name.strip().replace(' ', '+')}"
+        data = await self._json(KF_PERSON.format(id=quote(ident, safe=":+%")))
+        if isinstance(data, dict) and isinstance(data.get("redirect"), str):
+            m = re.search(r"/person/(\d+)", data["redirect"])
+            if m:
+                data = await self._json(KF_PERSON.format(id=m.group(1)))
+        if isinstance(data, dict) and isinstance(data.get("staff"), dict):
+            st = dict(data["staff"])
+            st["jobs"] = data.get("jobs") or st.get("jobs") or []
+            st["studios"] = data.get("studios") or st.get("studios") or {}
+            return st
+        return None
+
+    async def search_staff(self, query: str) -> list[dict]:
+        """按人名搜（返回 {staff:[...], stafflists:[...]} 或纯数组）。"""
+        data = await self._json(KF_SEARCH_STAFF.format(q=quote(query)))
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            rows = data.get("staff")
+            if isinstance(rows, list):
+                return rows
+        return []
 
     async def preload(self, slug: str) -> dict:
         api = f"{KF_BASE}/api/stafflist/?name={quote(slug, safe='')}"
@@ -568,6 +637,15 @@ ROLE_ZH_ABBR = {
     "studio": "动画制作", "layout": "构图", "finishing": "上色", "paint": "上色",
     "animator": "原画", "2nd key animation": "二原", "assistant": "助理",
     "ass": "助理", "props": "道具设计", "mecha": "机械设计", "design": "设计",
+    "opening animation director": "OP 作监", "ending animation director": "ED 作监",
+    "opening": "OP", "ending": "ED", "episode director": "演出", "unit director": "演出",
+    "in-between animation": "动画", "inbetween animation": "动画",
+    "in-between check": "动画检查", "character design": "角色设计",
+    "mechanical design": "机械设计", "prop design": "道具设计",
+    "color design": "色彩设计", "background art": "背景", "art director": "美术监督",
+    "director of photography": "摄影监督", "series composition": "系列构成",
+    "sound effects": "音响效果", "3dcg director": "3DCG导演", "cg director": "CG 监督",
+    "animation director assistant": "作监补佐", "key animation assistant": "原画助理",
 }
 
 _NOTE_WORDS = ("note", "support", "follow", "thanks", "credit", "source")
@@ -633,6 +711,164 @@ def _lookup_name(mp: dict[str, str], raw: str) -> str | None:
     return None
 
 
+def _has_han(text: str) -> bool:
+    """是否含汉字（CJK 统一表意文字）。"""
+    return any("\u4e00" <= ch <= "\u9fff" for ch in (text or ""))
+
+
+def _person_names(staff: dict) -> tuple[str, str]:
+    """人员数据（搜索条目或人员页）-> (ja 汉字名, en 罗马字名)。"""
+    pn = staff.get("pn") or {}
+    ja = (pn.get("ja") or staff.get("main_ja") or staff.get("ja") or "").strip()
+    en = (pn.get("en") or staff.get("main_en") or staff.get("en") or "").strip()
+    return ja, en
+
+
+def _pick_staff(rows: list[dict], raw: str) -> dict | None:
+    """从搜索候选里挑出和 raw 最匹配的那个人（宁可漏，不可错配）。"""
+    key = _norm_name(raw)
+    if not key or not rows:
+        return None
+    people = [r for r in rows if isinstance(r, dict) and not r.get("is_studio")]
+    for st in people:
+        for cand in _person_names(st):
+            if cand and _norm_name(cand) == key:
+                return st
+    words = key.split()
+    for st in people:
+        for cand in _person_names(st):
+            cw = _norm_name(cand).split()
+            if len(cw) >= 2 and len(cw) == len(words) and sorted(cw) == sorted(words):
+                return st
+    def _loose(x: str) -> str:
+        x = re.sub(r"(.)\1+", r"\1", _norm_name(x))      # yuuko -> yuko
+        return x.replace("ou", "o")
+
+    lw = _loose(raw)
+    for st in people:
+        for cand in _person_names(st):
+            cw = _loose(cand)
+            if cw and (cw == lw or sorted(cw.split()) == sorted(lw.split())):
+                return st
+    if len(people) == 1:
+        ja, en = _person_names(people[0])
+        last = _norm_name(en).split()[-1] if en else ""
+        if last and last in words:
+            return people[0]
+    return None
+
+
+def _query_variants(raw: str) -> list[str]:
+    """同一个名字的几种写法：原样、姓名倒序、去掉中间名缩写。"""
+    raw = (raw or "").strip()
+    out = [raw] if raw else []
+    words = raw.split()
+    if len(words) == 2 and words[0] != words[1]:
+        out.append(f"{words[1]} {words[0]}")
+    if len(words) >= 3:
+        # 去掉像 "Q." / "J" 的中间名
+        core = [w for w in words if not re.fullmatch(r"[A-Za-z]\.?", w)]
+        if 2 <= len(core) < len(words):
+            out.append(" ".join(core))
+            if len(core) == 2:
+                out.append(f"{core[1]} {core[0]}")
+    seen, uniq = set(), []
+    for q in out:
+        k = _norm_name(q)
+        if k and k not in seen:
+            seen.add(k)
+            uniq.append(q)
+    return uniq
+
+
+def _people_cache_path(profile: str | None) -> Path | None:
+    try:
+        base = Path(profile or "").parent
+        return base / "people_cache.json"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _load_people_cache(path: Path | None) -> dict[str, str]:
+    if not path or not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _save_people_cache(path: Path | None, cache: dict[str, str]) -> None:
+    if not path:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def resolve_people(browser, names: list[str], mp: dict[str, str],
+                         limit: int = 40, profile: str | None = None) -> int:
+    """逐个用「查人名」接口把人名对成日文/汉字，写进 mp(en 小写 -> ja)。
+
+    顺序查询（并发会被站点限流）；结果落 people_cache.json，重复查询直接命中。
+    只收带汉字的结果（韩文/纯罗马字保留原文）。
+    """
+    cache_path = _people_cache_path(profile)
+    cache = _load_people_cache(cache_path)
+
+    todo: list[str] = []
+    seen: set[str] = set()
+    for raw in names:
+        key = _norm_name(raw)
+        if not key or key in seen or key in mp:
+            continue
+        seen.add(key)
+        if key in cache:
+            mp[key] = cache[key]
+            continue
+        todo.append(raw)
+        if len(todo) >= limit:
+            break
+
+    done = 0
+    for raw in todo:
+        key = _norm_name(raw)
+        try:
+            staff = None
+            for q in _query_variants(raw):
+                staff = _pick_staff(await browser.search_staff(q), raw)
+                if staff:
+                    break
+            if not staff:
+                continue
+            ja, _en = _person_names(staff)
+            if not ja and staff.get("anilist_id"):
+                try:
+                    more = await browser.person(staff["anilist_id"])
+                except _Challenge:
+                    raise
+                except Exception:  # noqa: BLE001
+                    more = None
+                if more:
+                    ja = _person_names(more)[0] or ja
+            if not ja or not _has_han(ja):
+                continue
+            mp[key] = ja
+            cache[key] = ja
+            done += 1
+        except _Challenge:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[credits] 人名查询失败 %s: %r", raw, exc)
+
+    if done:
+        _save_people_cache(cache_path, cache)
+    return done
+
+
 def _nameish(line: str) -> bool:
     """判断一行是不是「一排人名」（允许带括注）。"""
     low = (line or "").strip()
@@ -669,6 +905,9 @@ def parse_credit_lines(text: str) -> tuple[str, list[tuple[str, list[str]]], str
             leftover.append(ln)
             continue
         label, body = m.group(1).strip(), m.group(2).strip()
+        if re.fullmatch(r"(?i)(studio|animation studio|workshop)", label):
+            leftover.append(ln)
+            continue
         if label.lower().startswith(_NOTE_WORDS):
             leftover.append(ln)
             continue
@@ -735,6 +974,14 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
     if em:
         ep = em.group(1)
         work = work[: em.start()].strip(" -·#")
+    name_candidates: list[str] = []
+    for _label, _names in pairs:
+        name_candidates.extend(_names)
+    for _ln in (leftover or "").split("\n"):
+        _ln = _ln.strip()
+        if _nameish(_ln):
+            name_candidates.extend(x.strip() for x in _ln.split(",") if x.strip())
+    name_candidates = [n for n in name_candidates if _norm_name(n) and _zh_role(n) == n]
     mp: dict[str, str] = {}
     matched_work = None
     work_queries = [work]
@@ -744,21 +991,26 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
             work_queries.append(" ".join(_words[:_n]))
     profile_dir = profile or str(Path(os.environ.get("TEMP", ".")) / "sakuga-kf-profile")
     exe = find_chrome(chrome)
-    if exe and work:
+    if exe and (work or name_candidates):
         for attempt in range(2):
             try:
                 async with _Browser(exe, profile_dir, port=port) as browser:
                     await browser.wait_title(20 if attempt == 0 else 45)
                     entry = None
-                    for cand in work_queries:
-                        rows = await browser.search(cand)
-                        entry = pick_entry(rows, cand) if rows else None
-                        if entry and entry.get("slug"):
-                            break
+                    if work:
+                        for cand in work_queries:
+                            rows = await browser.search(cand)
+                            entry = pick_entry(rows, cand) if rows else None
+                            if entry and entry.get("slug"):
+                                break
                     if entry and entry.get("slug"):
                         data = await browser.preload(entry["slug"])
                         mp = name_map(data)
                         matched_work = data.get("title") or entry.get("title")
+                    # 没对上作品也照样用「查人名」接口逐个人查
+                    hits = await resolve_people(browser, name_candidates, mp, profile=profile)
+                    if hits:
+                        logger.info("[credits] 人名接口补对 %d 个", hits)
                 break
             except _Challenge:
                 continue
@@ -777,7 +1029,9 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
         i += 1
         if low == title or (title and low[:14] == title[:14]):
             continue
-        if studio_re.search(low) and i < len(rest_lines) and _nameish(rest_lines[i]):
+        short_heading = (len(low.split()) <= 3 and not _nameish(low)
+                         and not re.search(r"[:：\[\]()]", low))
+        if (studio_re.search(low) or short_heading) and i < len(rest_lines) and _nameish(rest_lines[i]):
             names = [n.strip() for n in rest_lines[i].split(",") if n.strip()]
             i += 1
             extra_pairs.append((f"原画（{low.rstrip('.')}）", names))
@@ -790,6 +1044,8 @@ async def tweet_staff(url: str, *, profile: str | None = None, chrome: str | Non
     lines = [f"📋 表记 · {display or work}"]
     if matched_work:
         lines.append(f"（人名对照 KeyFrame：{matched_work}，收录 {len(mp)} 人）")
+    elif mp:
+        lines.append(f"（人名逐个对照 KeyFrame，收录 {len(mp)} 人）")
     else:
         lines.append("（KeyFrame 没对上作品，人名保留原拼写）")
 

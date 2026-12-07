@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.3 — 2026-12-07
+
+表记：X 推文里的人名真正对上号（不再靠「先搜作品条目再翻人」）。
+
+- **改走 KeyFrame 的「查人名」接口**：`/api/search/?q=&type=staff` 拿规范 `anilist_id`，再调
+  `/api/person/show.php?id=<id>&type=person` 取人员详情；前缀 id 的坑（`Invalid ID format`）绕开了。
+- **名字匹配四级**：精确 → 词序无关 → 单候选按姓 → 宽松拼写（Yuuko/Yuko）；结果落
+  `people_cache.json`，重复查询不再联网。
+- **只替换带汉字的名字**：韩文、纯罗马字（Dae-Yeol Park、Allen Lin、Chris）保留原文，避免中英混排更难读。
+- **职位词表扩充**：OP 作监 / ED 作监 / 演出 / 二原 / 色彩设计 / 美术监督 等英文写法。
+- 表记推文里没命中作品时，也会逐个查人名（页脚标注收录人数）。
+
 
 ## 1.0.2 — 2026-12-07
 
