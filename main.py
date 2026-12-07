@@ -287,15 +287,148 @@ async def _weibo_gif(post: dict, limit: float, proxy: str | None = None) -> byte
         return None
     return bytes(data)
 
+_NAMES_DB_PATH: str | None = None        # 由插件实例注入，供模块级 _caption 读译名库
+_CN_CACHE: dict[str, dict[str, dict[str, str]]] = {}
+
+# 这些标签是「画法/属性」，不当作作品名
+_TAG_NOISE = {
+    "animated", "animation", "character_acting", "effects", "effect", "smears", "hair",
+    "performance", "layout", "production_materials", "cgi", "creatures", "fighting",
+    "running", "impact_frames", "background_animation", "sakuga", "web", "illustration",
+    "3d_background", "debris", "explosions", "lighting", "camera", "mixed_media",
+}
+
+
+def _fix_text(text: str) -> str:
+    for enc in ("gbk", "shift_jis"):
+        try:
+            return text.encode("latin-1").decode(enc)
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+    return text
+
+
+def _cn_map() -> dict[str, dict[str, str]]:
+    """读 sakugabot 译名库，返回 {kind: {标签: 中文名}}（kind 为 work / artist）。"""
+    path = _NAMES_DB_PATH or ""
+    if path in _CN_CACHE:
+        return _CN_CACHE[path]
+    out: dict[str, dict[str, str]] = {"work": {}, "artist": {}}
+    try:
+        if path and Path(path).exists():
+            import sqlite3
+
+            con = sqlite3.connect(path)
+            for key, _checked, payload in con.execute("SELECT key, checked, payload FROM curated_names"):
+                kind, _, tag = key.partition(":")
+                if kind not in out or not tag:
+                    continue
+                try:
+                    names = json.loads(payload).get("names") or []
+                except (ValueError, AttributeError):
+                    continue
+                cn = ""
+                for name in names:
+                    name = _fix_text(str(name)).strip()
+                    if name:
+                        cn = cn or name
+                if cn:
+                    out[kind].setdefault(_norm_tag(tag), cn)
+            con.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[sakuga] 译名库读取失败: {exc}")
+    _CN_CACHE[path] = out
+    return out
+
+
+def _norm_tag(tag: str) -> str:
+    """标签比对键：小写、非字母数字一律压成单个下划线（ranma_1/2 与 ranma 1 2 视为同一个）。"""
+    return re.sub(r"[^a-z0-9]+", "_", str(tag).lower()).strip("_")
+
+
+def _pretty(tag: str) -> str:
+    return tag.replace("_", " ").strip()
+
+
+def _pick_work(tags: list[str], cn: dict[str, dict[str, str]]) -> str:
+    works = cn.get("work") or {}
+    artists = cn.get("artist") or {}
+    for tag in tags:                                   # 1) 译名库直接命中（含 ranma_1/2 这类写法）
+        if _norm_tag(tag) in works:
+            return works[_norm_tag(tag)]
+    for tag in tags:                                   # 2) 去掉 (2024) 这类年份再查
+        base = _norm_tag(re.sub(r"_?\(\d{4}\)$", "", tag))
+        if base and base in works:
+            return works[base]
+    for tag in tags:                                   # 3) 版面里最像作品名的标签（排除画师/画法）
+        base = re.sub(r"_?\(\d{4}\)$", "", tag).strip("_")
+        if base and base not in _TAG_NOISE and len(base) > 2 and _norm_tag(tag) not in artists:
+            return _pretty(base)
+    return ""
+
+
+def _pick_artists(tags: list[str], cn: dict[str, dict[str, str]]) -> list[str]:
+    artists = cn.get("artist") or {}
+    return [artists[_norm_tag(tag)] for tag in tags if _norm_tag(tag) in artists]
+
+
+_EP_TAG = re.compile(r"(?:^|_)ep(?:isode)?_?(\d{1,4})(?:_|$)", re.I)
+
+
+def _episode(tags: list[str], source: str) -> str:
+    """集数：优先标签里的 ep/episode_XX，其次纯数字来源（如 #09）。"""
+    for tag in tags:
+        hit = _EP_TAG.search(tag)
+        if hit:
+            return str(int(hit.group(1)))
+    plain = source.lstrip("#").strip()
+    if re.fullmatch(r"\d{1,4}", plain):
+        return str(int(plain))
+    return ""
+
+
+def _source_label(source: str) -> str:
+    """来源栏目只放短标签，网址只保留站点名，避免刷屏。"""
+    text = source.strip()
+    if not text:
+        return ""
+    if "://" in text:
+        host = re.sub(r"^https?://", "", text).split("/")[0].lower()
+        if "bilibili" in host:
+            return "B站"
+        if "weibo" in host:
+            return "微博"
+        if "youtube" in host or "youtu.be" in host:
+            return "YouTube"
+        if "twitter" in host or "x.com" in host:
+            return "X"
+        return host.removeprefix("www.")
+    return text if len(text) <= 24 else text[:24] + "…"
+
+
 def _caption(post: dict, note: str = "") -> str:
+    """按「作品 / 集数 / 原画 / 来源 / 编号」排版，和搬运机器人的老样式一致。"""
     tags = str(post.get("tags") or "").split()
-    shown = " ".join(tags[:8])
-    head = f"#{post.get('id')} · {post.get('width')}x{post.get('height')} · {post.get('score', 0)}分"
-    tail = POST_PAGE.format(post.get("id"))
-    return "\n".join(x for x in (head, shown + (" …" if len(tags) > 8 else ""), note, tail) if x)
+    cn = _cn_map()
+    source = str(post.get("source") or "").strip()
+    lines = []
+    work = _pick_work(tags, cn)
+    if work:
+        lines.append(f"作品：{work}")
+    episode = _episode(tags, source)
+    if episode:
+        lines.append(f"集数：{episode}")
+    artists = _pick_artists(tags, cn)
+    if artists:
+        lines.append("原画：" + "、".join(dict.fromkeys(artists)))
+    label = _source_label(source)
+    if label:
+        lines.append(f"来源：{label}")
+    lines.append(f"编号：#{post.get('id')}")
+    return "\n".join(lines)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.1",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.2",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -307,8 +440,11 @@ class SakugaPlugin(Star):
             names_db=str(config.get("names_db") or "")
             or (_default_names_db() if Path(_default_names_db()).exists() else None),
         )
+        global _NAMES_DB_PATH
+        _NAMES_DB_PATH = self.client.names_db
         # (群, 帖子号) -> 最近一次发送时间，防止「命令 + 链接」两条规则重复发同一帖
         self._recent: dict[tuple[str, int], float] = {}
+        self._warned_groups: set[str] = set()
         self._daily_task: asyncio.Task | None = None
         self._auto_task: asyncio.Task | None = None
         try:
@@ -321,10 +457,7 @@ class SakugaPlugin(Star):
         await self.client.close()
 
     def _allowed(self, event: AstrMessageEvent) -> bool:
-        groups = [str(g) for g in (self.config.get("groups") or [])]
-        if not groups:
-            return True
-        return str(event.get_group_id()) in groups
+        return self._group_allowed(event)
 
     def _group_allowed(self, event: AstrMessageEvent) -> bool:
         """群白名单：配置了 groups 就只在这些群里干活（私聊放行）。"""
@@ -333,7 +466,20 @@ class SakugaPlugin(Star):
             return True
         if event.is_private_chat():
             return True
-        return str(event.get_group_id() or "") in allowed
+        gid = str(event.get_group_id() or "")
+        if gid in allowed:
+            return True
+        if gid not in self._warned_groups:
+            self._warned_groups.add(gid)
+            logger.info(
+                f"[sakuga] 群 {gid} 不在白名单 groups 里，已忽略（umo={event.unified_msg_origin}）。"
+                f"要在本群启用，把 {gid} 加进插件配置的 groups；留空则所有群生效。"
+            )
+        return False
+
+    async def _send_with_caption(self, event: AstrMessageEvent, caption: str, component) -> None:
+        """一条消息：文字说明在上、媒体在下（官方机器人 msg_type=7 的 content 就是这段文字）。"""
+        await event.send(MessageChain([Plain(caption), component]))
 
     async def _deliver(self, event: AstrMessageEvent, post: dict, note: str = "") -> bool:
         key = (str(event.get_group_id() or event.unified_msg_origin), int(post.get("id") or 0))
@@ -353,10 +499,7 @@ class SakugaPlugin(Star):
         gif = await _weibo_gif(post, limit, self.config.get("proxy") or None)
         if gif:
             try:
-                await event.send(MessageChain([
-                    Plain(_caption(post, note)),
-                    Image.fromBytes(gif),
-                ]))
+                await self._send_with_caption(event, _caption(post, note), Image.fromBytes(gif))
                 self._remember_recent(str(event.get_group_id() or ""), post)
                 logger.info(f"[sakuga] #{post.get('id')} 已发微博 GIF ({len(gif) / 1048576:.1f}MB)")
                 return True
@@ -376,8 +519,7 @@ class SakugaPlugin(Star):
                     component = Video.fromFileSystem(str(converted))
             if component is None:
                 component = Image.fromFileSystem(str(path))
-            chain = MessageChain([Plain(_caption(post, note)), component])
-            await event.send(chain)
+            await self._send_with_caption(event, _caption(post, note), component)
             self._remember_recent(str(event.get_group_id() or ""), post)
             return True
         except Exception as exc:  # noqa: BLE001
@@ -632,8 +774,6 @@ class SakugaPlugin(Star):
     @filter.regex(LINK)
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_link(self, event: AstrMessageEvent):
-        if not self._allowed(event):
-            return
         if not self._group_allowed(event):
             return
         if self._is_muted(str(event.get_group_id() or "")):
