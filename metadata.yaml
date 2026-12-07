@@ -10,7 +10,7 @@ desc: >-
   可选每日定时推送与标签自动搬运。
 
   已适配 QQ 官方机器人（qq_official）与 OneBot（aiocqhttp）：官方通道会自动上传媒体并以 msg_type=7 发送。
-version: 1.0.1
+version: 1.0.2
 author: 辽阔
 repo: https://github.com/2738506450/astrbot_plugin_sakuga
 category: media
