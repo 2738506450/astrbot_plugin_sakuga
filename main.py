@@ -295,7 +295,7 @@ def _caption(post: dict, note: str = "") -> str:
     return "\n".join(x for x in (head, shown + (" …" if len(tags) > 8 else ""), note, tail) if x)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.1",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.2",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -309,6 +309,7 @@ class SakugaPlugin(Star):
         )
         # (群, 帖子号) -> 最近一次发送时间，防止「命令 + 链接」两条规则重复发同一帖
         self._recent: dict[tuple[str, int], float] = {}
+        self._warned_groups: set[str] = set()
         self._daily_task: asyncio.Task | None = None
         self._auto_task: asyncio.Task | None = None
         try:
@@ -321,10 +322,7 @@ class SakugaPlugin(Star):
         await self.client.close()
 
     def _allowed(self, event: AstrMessageEvent) -> bool:
-        groups = [str(g) for g in (self.config.get("groups") or [])]
-        if not groups:
-            return True
-        return str(event.get_group_id()) in groups
+        return self._group_allowed(event)
 
     def _group_allowed(self, event: AstrMessageEvent) -> bool:
         """群白名单：配置了 groups 就只在这些群里干活（私聊放行）。"""
@@ -333,7 +331,24 @@ class SakugaPlugin(Star):
             return True
         if event.is_private_chat():
             return True
-        return str(event.get_group_id() or "") in allowed
+        gid = str(event.get_group_id() or "")
+        if gid in allowed:
+            return True
+        if gid not in self._warned_groups:
+            self._warned_groups.add(gid)
+            logger.info(
+                f"[sakuga] 群 {gid} 不在白名单 groups 里，已忽略（umo={event.unified_msg_origin}）。"
+                f"要在本群启用，把 {gid} 加进插件配置的 groups；留空则所有群生效。"
+            )
+        return False
+
+    async def _send_with_caption(self, event: AstrMessageEvent, caption: str, component) -> None:
+        """发「文字说明 + 媒体」。官方机器人 msg_type=7 的 content 不显示，所以文字单独发一条。"""
+        if str(event.get_platform_name()) == "qq_official":
+            await event.send(MessageChain([Plain(caption)]))
+            await event.send(MessageChain([component]))
+            return
+        await event.send(MessageChain([Plain(caption), component]))
 
     async def _deliver(self, event: AstrMessageEvent, post: dict, note: str = "") -> bool:
         key = (str(event.get_group_id() or event.unified_msg_origin), int(post.get("id") or 0))
@@ -353,10 +368,7 @@ class SakugaPlugin(Star):
         gif = await _weibo_gif(post, limit, self.config.get("proxy") or None)
         if gif:
             try:
-                await event.send(MessageChain([
-                    Plain(_caption(post, note)),
-                    Image.fromBytes(gif),
-                ]))
+                await self._send_with_caption(event, _caption(post, note), Image.fromBytes(gif))
                 self._remember_recent(str(event.get_group_id() or ""), post)
                 logger.info(f"[sakuga] #{post.get('id')} 已发微博 GIF ({len(gif) / 1048576:.1f}MB)")
                 return True
@@ -376,8 +388,7 @@ class SakugaPlugin(Star):
                     component = Video.fromFileSystem(str(converted))
             if component is None:
                 component = Image.fromFileSystem(str(path))
-            chain = MessageChain([Plain(_caption(post, note)), component])
-            await event.send(chain)
+            await self._send_with_caption(event, _caption(post, note), component)
             self._remember_recent(str(event.get_group_id() or ""), post)
             return True
         except Exception as exc:  # noqa: BLE001
@@ -632,8 +643,6 @@ class SakugaPlugin(Star):
     @filter.regex(LINK)
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_link(self, event: AstrMessageEvent):
-        if not self._allowed(event):
-            return
         if not self._group_allowed(event):
             return
         if self._is_muted(str(event.get_group_id() or "")):
