@@ -110,6 +110,37 @@ git clone https://github.com/2738506450/astrbot_plugin_sakuga.git
 
 **注意**：KeyFrame 有 Cloudflare 人机验证，第一次查询需要启动一个离屏 Chrome 过验证（10–40 秒），之后会复用同一份浏览器 profile 里的 cookie，秒出结果。跑在没有图形界面的服务器上时，表记功能会退化到 AniList 主创表。
 
+## 让机器人 24 小时在线（重要）
+
+AstrBot 就是跑在这台电脑上的一个进程：**关掉 AstrBot、注销、关机，机器人立刻离线**，群里再怎么 @ 也不会有任何插件响应（包括本插件）。这不是插件的问题，任何 AstrBot 插件都一样。
+
+想让它在群里「一直在」，实际上要解决两件事：
+
+**1）开机后自动启动**（免得每次手动点图标）
+
+Windows 直接用仓库里的脚本给你建一个「登录时自启」的计划任务：
+
+```powershell
+# 装自启（会自动探测 AstrBot 安装路径，也可以 -Exe 指定）
+powershell -ExecutionPolicy Bypass -File .\scripts\astrbot-autostart.ps1 -StartNow
+
+# 看状态 / 卸载
+powershell -ExecutionPolicy Bypass -File .\scripts\astrbot-autostart.ps1 -Status
+powershell -ExecutionPolicy Bypass -File .\scripts\astrbot-autostart.ps1 -Remove
+```
+
+Linux / 服务器用 `scripts/astrbot.service`（systemd 模板，`Restart=always`，`systemctl enable` 后开机自启）。
+
+**2）机器别关机**
+
+计划任务只解决「开机后自动拉起」。真要 7x24，得有一台不关机的机器：
+
+- 旧笔记本 / 迷你主机装 Windows 或 Linux，电源设置里关掉睡眠；
+- 或者云服务器（1 核 2G 即可，注意官方机器人要求公网可达的网络环境）；
+- 笔记本长期插电时，把「合盖不休眠」也一并设好。
+
+顺带提醒：如果用的是 **QQ 官方机器人**，即使 AstrBot 一直在线，它的**群主动消息**也有额度限制（见「已知限制」），本插件的每日推送默认就是关的。
+
 ## 平台支持
 
 - **qq_official**（QQ 官方机器人）：已验证。媒体走上传 + `msg_type=7`，文字走 markdown；群主动推送受官方额度限制。
