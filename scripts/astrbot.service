@@ -1,0 +1,32 @@
+# AstrBot 常驻模板（Linux / 服务器用）
+#
+# 用法（以 astrbot 用户、源码部署为例）：
+#   sudo cp astrbot.service /etc/systemd/system/astrbot.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now astrbot
+#   systemctl status astrbot
+#
+# 关键点：ExecStart 指向你的启动命令；Restart=always 让进程崩了自动拉起；
+# 重启机器后 systemd 会自动把 AstrBot 拉起来（enable 过的话）。
+
+[Unit]
+Description=AstrBot (QQ bot framework)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=astrbot
+WorkingDirectory=/opt/AstrBot
+# 桌面版请改成可执行文件路径；源码版用下面的命令
+ExecStart=/opt/AstrBot/venv/bin/python -m astrbot
+Restart=always
+RestartSec=10
+# 中文日志别乱码
+Environment=PYTHONIOENCODING=utf-8
+# 需要代理抓取时（例如 x.com / sakugabooru）可以打开：
+# Environment=HTTPS_PROXY=http://127.0.0.1:7890
+# Environment=HTTP_PROXY=http://127.0.0.1:7890
+
+[Install]
+WantedBy=multi-user.target
