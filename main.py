@@ -244,11 +244,18 @@ def _ffmpeg_to_mp4(src: Path, ffmpeg: str) -> Path | None:
 
 
 
-async def _weibo_gif(post: dict, limit: float, proxy: str | None = None) -> bytes | None:
-    """取这条稿子在微博上已经发过的 GIF（sakugabot.pw 记录），不发原视频转码。"""
-    pid = post.get("id")
-    if not pid:
+_SB_CACHE: dict[int, tuple[float, dict]] = {}
+
+
+async def _sb_fetch(pid, proxy: str | None = None) -> dict | None:
+    """取 sakugabot.pw 的稿件记录（含中文标签名）；同一条帖子 5 分钟内只请求一次。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
         return None
+    cached = _SB_CACHE.get(pid)
+    if cached and time.time() - cached[0] < 300:
+        return cached[1]
     headers = {
         "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
@@ -261,8 +268,35 @@ async def _weibo_gif(post: dict, limit: float, proxy: str | None = None) -> byte
             if resp.status_code != 200 or len(resp.content) > 2 * 1024 * 1024:
                 return None
             meta = resp.json()
-            if not isinstance(meta, dict) or meta.get("id") != pid:
-                return None
+    except Exception as exc:  # noqa: BLE001
+        logger.info(f"[sakuga] #{pid} 取 sakugabot 记录失败: {exc}")
+        return None
+    if not isinstance(meta, dict) or meta.get("id") != pid:
+        return None
+    if len(_SB_CACHE) > 200:
+        _SB_CACHE.clear()
+    _SB_CACHE[pid] = (time.time(), meta)
+    return meta
+
+
+async def _weibo_gif(post: dict, limit: float, proxy: str | None = None,
+                     meta: dict | None = None) -> bytes | None:
+    """取这条稿子在微博上已经发过的 GIF（sakugabot.pw 记录），不发原视频转码。"""
+    pid = post.get("id")
+    if not pid:
+        return None
+    headers = {
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+        "Accept": "application/json, */*",
+    }
+    if meta is None:
+        meta = await _sb_fetch(pid, proxy)
+    if not meta:
+        return None
+    try:
+        async with httpx.AsyncClient(trust_env=False, headers=headers, timeout=12,
+                                     proxy=proxy, follow_redirects=True) as client:
             url = str((meta.get("weibo") or {}).get("img_url") or "")
             parsed = urlparse(url)
             if (parsed.scheme not in ("http", "https")
@@ -381,6 +415,9 @@ def _episode(tags: list[str], source: str) -> str:
         hit = _EP_TAG.search(tag)
         if hit:
             return str(int(hit.group(1)))
+    head = re.match(r"^#?\s*(\d{1,4})(?:\D|$)", source.strip())
+    if head:
+        return str(int(head.group(1)))
     plain = source.lstrip("#").strip()
     if re.fullmatch(r"\d{1,4}", plain):
         return str(int(plain))
@@ -406,19 +443,37 @@ def _source_label(source: str) -> str:
     return text if len(text) <= 24 else text[:24] + "…"
 
 
-def _caption(post: dict, note: str = "") -> str:
+def _sb_names(meta: dict | None) -> tuple[str, list[str]]:
+    """从 sakugabot 记录里拿（作品, 画师）中文名：type=3 作品、type=1 画师。"""
+    work = ""
+    artists: list[str] = []
+    for tag in (meta or {}).get("tags") or []:
+        if not isinstance(tag, dict):
+            continue
+        name = str(tag.get("main_name") or "").strip()
+        if not name:
+            continue
+        if tag.get("type") == 3 and not work and "(2024)" not in name:
+            work = name
+        elif tag.get("type") == 1:
+            artists.append(name)
+    return work, artists
+
+
+def _caption(post: dict, note: str = "", meta: dict | None = None) -> str:
     """按「作品 / 集数 / 原画 / 来源 / 编号」排版，和搬运机器人的老样式一致。"""
     tags = str(post.get("tags") or "").split()
     cn = _cn_map()
     source = str(post.get("source") or "").strip()
     lines = []
-    work = _pick_work(tags, cn)
+    sb_work, sb_artists = _sb_names(meta)
+    work = sb_work or _pick_work(tags, cn)
     if work:
         lines.append(f"作品：{work}")
     episode = _episode(tags, source)
     if episode:
         lines.append(f"集数：{episode}")
-    artists = _pick_artists(tags, cn)
+    artists = sb_artists or _pick_artists(tags, cn)
     if artists:
         lines.append("原画：" + "、".join(dict.fromkeys(artists)))
     label = _source_label(source)
@@ -428,7 +483,7 @@ def _caption(post: dict, note: str = "") -> str:
     return "\n".join(lines)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.2",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.5",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -478,7 +533,11 @@ class SakugaPlugin(Star):
         return False
 
     async def _send_with_caption(self, event: AstrMessageEvent, caption: str, component) -> None:
-        """一条消息：文字说明在上、媒体在下（官方机器人 msg_type=7 的 content 就是这段文字）。"""
+        """文字说明在上、媒体在下。QQ 官方通道的视频消息不显示 content，视频拆成「文字 + 视频」两条。"""
+        if isinstance(component, Video):
+            await event.send(MessageChain([Plain(caption)]))
+            await event.send(MessageChain([component]))
+            return
         await event.send(MessageChain([Plain(caption), component]))
 
     async def _deliver(self, event: AstrMessageEvent, post: dict, note: str = "") -> bool:
@@ -496,10 +555,12 @@ class SakugaPlugin(Star):
             return True
         path = None
         limit = float(self.config.get("gif_max_mb", 10) or 10) * 1024 * 1024
-        gif = await _weibo_gif(post, limit, self.config.get("proxy") or None)
+        proxy = self.config.get("proxy") or None
+        meta = await _sb_fetch(post.get("id"), proxy)
+        gif = await _weibo_gif(post, limit, proxy, meta)
         if gif:
             try:
-                await self._send_with_caption(event, _caption(post, note), Image.fromBytes(gif))
+                await self._send_with_caption(event, _caption(post, note, meta), Image.fromBytes(gif))
                 self._remember_recent(str(event.get_group_id() or ""), post)
                 logger.info(f"[sakuga] #{post.get('id')} 已发微博 GIF ({len(gif) / 1048576:.1f}MB)")
                 return True
@@ -519,7 +580,7 @@ class SakugaPlugin(Star):
                     component = Video.fromFileSystem(str(converted))
             if component is None:
                 component = Image.fromFileSystem(str(path))
-            await self._send_with_caption(event, _caption(post, note), component)
+            await self._send_with_caption(event, _caption(post, note, meta), component)
             self._remember_recent(str(event.get_group_id() or ""), post)
             return True
         except Exception as exc:  # noqa: BLE001
