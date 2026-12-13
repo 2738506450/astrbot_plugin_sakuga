@@ -28,7 +28,8 @@
   "ffmpeg": {
     "description": "ffmpeg 可执行文件路径（GIF/webm 转 mp4 用）",
     "type": "string",
-    "default": "ffmpeg"
+    "default": "ffmpeg",
+    "hint": "ffmpeg 可执行文件；转 GIF 和 webm→mp4 都要用。留空用 PATH 里的 ffmpeg"
   },
   "daily_push_time": {
     "description": "每日推送时间 HH:MM；留空=关闭（官方机器人群主动推送只在群刚活跃时能发出，故默认关闭）",
@@ -54,7 +55,8 @@
   "auto_tags": {
     "description": "自动搬运的标签（逗号分隔或列表，留空关闭自动搬运）",
     "type": "list",
-    "default": []
+    "default": [],
+    "hint": "标签自动搬运的标签列表，用逗号分隔。这里填的是网站英文标签，例如 作画 / 漫画 / 原画 / layout（不是作品名）"
   },
   "auto_interval": {
     "description": "自动搬运检查间隔（分钟）",
@@ -95,11 +97,13 @@
   "gif_enabled": {
     "description": "优先发这条稿子在微博上已发布的 GIF；拿不到才发 sakugabooru 原片",
     "type": "bool",
-    "default": true
+    "default": true,
+    "hint": "优先搬微博已发布的 GIF；没有现成 GIF 时，把原片用 ffmpeg 转成 GIF 再发（转出来超 gif_max_mb 会自动降清晰度，仍超才发原视频）"
   },
   "gif_max_mb": {
     "description": "微博 GIF 体积上限（MB），超过就改发原片",
     "type": "int",
-    "default": 10
+    "default": 10,
+    "hint": "GIF 的体积上限（MB）。超过就降分辨率/帧率重转，低于上限才发；默认 10MB"
   }
 }

@@ -225,6 +225,48 @@ class SakugaClient:
         return path
 
 
+_GIF_PRESETS = ((360, 10), (320, 8), (280, 6), (240, 5))
+
+
+def _gif_presets_for(size: float) -> tuple[tuple[int, int], ...]:
+    """原片越大，起步档位越低，省掉「先转一版超限再降档」的等待。"""
+    if size <= 10 * 1024 * 1024:
+        return _GIF_PRESETS
+    if size <= 30 * 1024 * 1024:
+        return _GIF_PRESETS[1:]
+    return _GIF_PRESETS[2:]
+
+
+def _ffmpeg_to_gif(src: Path, dst: Path, width: int, fps: int, ffmpeg: str) -> Path | None:
+    """把视频转成 GIF：palettegen/paletteuse 两遍，按 (宽, fps) 档位压缩。"""
+    exe = shutil.which(ffmpeg) or ffmpeg
+    if not exe:
+        return None
+    palette = dst.with_suffix(".palette.png")
+    vf = f"fps={fps},scale={width}:-1:flags=lanczos"
+    try:
+        subprocess.run(
+            [exe, "-y", "-loglevel", "error", "-i", str(src),
+             "-vf", vf + ",palettegen=stats_mode=diff", str(palette)],
+            check=True, timeout=180, capture_output=True,
+        )
+        subprocess.run(
+            [exe, "-y", "-loglevel", "error", "-i", str(src), "-i", str(palette),
+             "-lavfi", vf + "[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3",
+             "-loop", "0", str(dst)],
+            check=True, timeout=180, capture_output=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[sakuga] 视频转 GIF 失败: {exc}")
+        return None
+    finally:
+        try:
+            palette.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return dst if dst.exists() and dst.stat().st_size > 0 else None
+
+
 def _ffmpeg_to_mp4(src: Path, ffmpeg: str) -> Path | None:
     exe = shutil.which(ffmpeg) or ffmpeg
     if not exe:
@@ -483,7 +525,7 @@ def _caption(post: dict, note: str = "", meta: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.6",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.7",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -550,58 +592,79 @@ class SakugaPlugin(Star):
         self._recent[key] = now
         ext = str(post.get("file_ext") or "").lower()
         url = post.get("file_url") or post.get("sample_url") or post.get("preview_url")
+        pid = post.get("id")
         if not url:
             await event.send(MessageChain([Plain("这条帖子没有可发送的媒体：\n" + _caption(post))]))
             return True
-        path = None
         limit = float(self.config.get("gif_max_mb", 10) or 10) * 1024 * 1024
         proxy = self.config.get("proxy") or None
-        meta = await _sb_fetch(post.get("id"), proxy)
+        ffmpeg = str(self.config.get("ffmpeg") or "ffmpeg")
+        meta = await _sb_fetch(pid, proxy)
+
+        # 1) 微博已经发过 GIF：直接搬
         gif = await _weibo_gif(post, limit, proxy, meta)
         if gif:
             try:
                 await self._send_with_caption(event, _caption(post, note, meta), Image.fromBytes(gif))
                 self._remember_recent(str(event.get_group_id() or ""), post)
-                logger.info(f"[sakuga] #{post.get('id')} 已发微博 GIF ({len(gif) / 1048576:.1f}MB)")
+                logger.info(f"[sakuga] #{pid} 已发微博 GIF ({len(gif) / 1048576:.1f}MB)")
                 return True
             except Exception as exc:  # noqa: BLE001
-                logger.warning(f"[sakuga] #{post.get('id')} 微博 GIF 发送失败，改发原片: {exc}")
-        elif bool(self.config.get("gif_enabled", True)):
-            logger.info(f"[sakuga] #{post.get('id')} 没有可用的微博 GIF，改发原片")
-        if ext in VIDEO_EXTS or ext in CONVERT_EXTS:
+                logger.warning(f"[sakuga] #{pid} 微博 GIF 发送失败，改发原片: {exc}")
+
+        # 2) 没有现成 GIF：把原片转成 GIF（超过 gif_max_mb 就降档，再不行才发视频）
+        path = None
+        made: list[Path] = []
+        is_video = ext in VIDEO_EXTS or ext in CONVERT_EXTS
+        if is_video:
+            hint = "正在把原片转成 GIF（约 20–90 秒，超过限额会自动降清晰度）…" if bool(self.config.get("gif_enabled", True)) \
+                else "正在搬原片（约 30–60 秒）…"
             try:
-                await event.send(MessageChain([Plain(
-                    f"#{post.get('id')} 这条没有现成的 GIF，正在搬原片（25MB 级别，约 30–60 秒）…")]))
+                await event.send(MessageChain([Plain(f"#{pid} 没有现成的 GIF，{hint}")]))
             except Exception:  # noqa: BLE001
                 pass
         try:
             path = await self.client.download(url, ext)
             component = None
-            if ext in VIDEO_EXTS:
-                component = Video.fromFileSystem(str(path))
-            elif ext in CONVERT_EXTS:
-                converted = await asyncio.to_thread(
-                    _ffmpeg_to_mp4, path, str(self.config.get("ffmpeg") or "ffmpeg"))
-                if converted is not None:
-                    component = Video.fromFileSystem(str(converted))
-            if component is None:
+            if is_video:
+                source = path
                 if ext in CONVERT_EXTS:
-                    await event.send(MessageChain([Plain(
-                        _caption(post, note, meta)
-                        + "\n（这段原片是 webm，本机没装 ffmpeg 转不了 mp4，先给原链接）\n"
-                        + str(post.get("file_url") or ""))]))
-                    self._remember_recent(str(event.get_group_id() or ""), post)
-                    return True
+                    converted = await asyncio.to_thread(_ffmpeg_to_mp4, path, ffmpeg)
+                    if converted is not None:
+                        made.append(converted)
+                        source = converted
+                if bool(self.config.get("gif_enabled", True)):
+                    for width, fps in _gif_presets_for(source.stat().st_size):
+                        out = await asyncio.to_thread(
+                            _ffmpeg_to_gif, source, path.with_suffix(f".w{width}.gif"), width, fps, ffmpeg)
+                        if out is None:
+                            continue
+                        made.append(out)
+                        if out.stat().st_size <= limit:
+                            await self._send_with_caption(
+                                event, _caption(post, note, meta), Image.fromFileSystem(str(out)))
+                            self._remember_recent(str(event.get_group_id() or ""), post)
+                            logger.info(
+                                f"[sakuga] #{pid} 已发转码 GIF {width}px/{fps}fps "
+                                f"({out.stat().st_size / 1048576:.1f}MB)")
+                            return True
+                        logger.info(f"[sakuga] #{pid} GIF {width}px 有 {out.stat().st_size / 1048576:.1f}MB，降档重试")
+                component = Video.fromFileSystem(str(source))
+                try:
+                    await event.send(MessageChain([Plain("GIF 转出来超过限额，下面发原片：")]))
+                except Exception:  # noqa: BLE001
+                    pass
+            if component is None:
                 component = Image.fromFileSystem(str(path))
             await self._send_with_caption(event, _caption(post, note, meta), component)
             self._remember_recent(str(event.get_group_id() or ""), post)
             return True
         except Exception as exc:  # noqa: BLE001
-            logger.warning(f"[sakuga] 发送 #{post.get('id')} 失败: {exc}")
-            await event.send(MessageChain([Plain(f"#{post.get('id')} 发送失败：{exc}")]))
+            logger.warning(f"[sakuga] 发送 #{pid} 失败: {exc}")
+            await event.send(MessageChain([Plain(f"#{pid} 发送失败：{exc}")]))
             return True
         finally:
-            for p in (path, path.with_suffix(".mp4") if path else None):
+            for p in [path, *made]:
                 try:
                     if p and p.exists():
                         p.unlink()
