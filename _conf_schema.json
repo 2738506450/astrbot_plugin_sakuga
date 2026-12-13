@@ -2,7 +2,8 @@
   "proxy": {
     "description": "访问 Sakugabooru 与下载媒体使用的代理",
     "type": "string",
-    "default": "http://127.0.0.1:7897"
+    "default": "",
+    "hint": "可选。本机有 HTTP 代理时填 http://127.0.0.1:7890，没有就留空（直连）"
   },
   "groups": {
     "description": "允许使用的群白名单（群号或官方机器人 group_openid，可多个）；留空=所有群都响应",
@@ -42,7 +43,8 @@
   "daily_push_platform": {
     "description": "每日推送使用的平台 ID",
     "type": "string",
-    "default": "official_1905991828"
+    "default": "",
+    "hint": "可选。定时推送用哪个平台实例，留空自动挑一个 qq_official"
   },
   "daily_push_tags": {
     "description": "每日推送的随机标签过滤（留空=全站随机）",
@@ -87,9 +89,8 @@
   "admin_users": {
     "description": "有权停发/恢复的用户 ID（官方机器人填 member_openid）",
     "type": "list",
-    "default": [
-      "31B0FCC09822F5E22A1152EA9A2D8AA0"
-    ]
+    "default": [],
+    "hint": "可选。允许在群里用「/作画 停发」「/作画 继续发」的人的 ID；留空则只有 AstrBot 管理员能用"
   },
   "gif_enabled": {
     "description": "优先发这条稿子在微博上已发布的 GIF；拿不到才发 sakugabooru 原片",

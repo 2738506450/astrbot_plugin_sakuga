@@ -483,7 +483,7 @@ def _caption(post: dict, note: str = "", meta: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.5",
+@register("astrbot_plugin_sakuga", "辽阔", "Sakugabooru 作画搬运（核心移植版）", "1.0.6",
           "https://github.com/2738506450/astrbot_plugin_sakuga")
 class SakugaPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -568,6 +568,12 @@ class SakugaPlugin(Star):
                 logger.warning(f"[sakuga] #{post.get('id')} 微博 GIF 发送失败，改发原片: {exc}")
         elif bool(self.config.get("gif_enabled", True)):
             logger.info(f"[sakuga] #{post.get('id')} 没有可用的微博 GIF，改发原片")
+        if ext in VIDEO_EXTS or ext in CONVERT_EXTS:
+            try:
+                await event.send(MessageChain([Plain(
+                    f"#{post.get('id')} 这条没有现成的 GIF，正在搬原片（25MB 级别，约 30–60 秒）…")]))
+            except Exception:  # noqa: BLE001
+                pass
         try:
             path = await self.client.download(url, ext)
             component = None
@@ -579,6 +585,13 @@ class SakugaPlugin(Star):
                 if converted is not None:
                     component = Video.fromFileSystem(str(converted))
             if component is None:
+                if ext in CONVERT_EXTS:
+                    await event.send(MessageChain([Plain(
+                        _caption(post, note, meta)
+                        + "\n（这段原片是 webm，本机没装 ffmpeg 转不了 mp4，先给原链接）\n"
+                        + str(post.get("file_url") or ""))]))
+                    self._remember_recent(str(event.get_group_id() or ""), post)
+                    return True
                 component = Image.fromFileSystem(str(path))
             await self._send_with_caption(event, _caption(post, note, meta), component)
             self._remember_recent(str(event.get_group_id() or ""), post)
@@ -908,6 +921,20 @@ class SakugaPlugin(Star):
             base = Path(os.environ.get("TEMP", ".")) / "sakuga-kf"
         return Path(base) / "kf-chrome"
 
+    def _push_platform(self) -> str:
+        """定时推送用哪个平台实例：配置优先；留空就自动挑第一个 qq_official。"""
+        configured = str(self.config.get("daily_push_platform") or "").strip()
+        if configured:
+            return configured
+        try:
+            for inst in self.context.platform_manager.get_insts():
+                meta = inst.meta()
+                if getattr(meta, "name", "") == "qq_official":
+                    return str(meta.id)
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
     def _daily_cfg(self):
         import re as _re
         raw = str(self.config.get("daily_push_time") or "").strip()
@@ -915,12 +942,15 @@ class SakugaPlugin(Star):
         groups = [str(g) for g in (self.config.get("daily_push_groups") or [])]
         if not groups:
             groups = [str(g) for g in (self.config.get("groups") or [])]
-        platform = str(self.config.get("daily_push_platform") or "official_1905991828") or "official_1905991828"
+        platform = self._push_platform()
         return match, groups, platform
 
     def _ensure_daily(self) -> None:
-        match, groups, _platform = self._daily_cfg()
+        match, groups, platform = self._daily_cfg()
         if not match or not groups:
+            return
+        if not platform:
+            logger.warning("[sakuga] 定时推送没找到可用的 qq_official 平台实例，先不启动")
             return
         if self._daily_task is None or self._daily_task.done():
             self._daily_task = asyncio.create_task(self._daily_loop())
@@ -1025,6 +1055,13 @@ class SakugaPlugin(Star):
                 if converted is not None:
                     component = Video.fromFileSystem(str(converted))
             if component is None:
+                if ext in CONVERT_EXTS:
+                    await event.send(MessageChain([Plain(
+                        _caption(post, note, meta)
+                        + "\n（这段原片是 webm，本机没装 ffmpeg 转不了 mp4，先给原链接）\n"
+                        + str(post.get("file_url") or ""))]))
+                    self._remember_recent(str(event.get_group_id() or ""), post)
+                    return True
                 component = Image.fromFileSystem(str(path))
             await sender(MessageChain([Plain(_caption(post, note)), component]))
             logger.info(f"[sakuga] 定时推送 #{post.get('id')} 完成")
@@ -1180,7 +1217,7 @@ class SakugaPlugin(Star):
             str(g) for g in (self.config.get("groups") or [])]
         if not groups:
             return
-        platform = str(self.config.get("daily_push_platform") or "official_1905991828")
+        platform = self._push_platform()
         per_run = max(1, int(self.config.get("auto_per_run", 2) or 2))
         posts = await self.client.search(" ".join(tags), limit=max(8, per_run * 3))
         if not posts:
